@@ -39,9 +39,25 @@ jobs:
       run: |
         if [ -n "$IG_STORAGE_STATE_JSON" ]; then
           echo "$IG_STORAGE_STATE_JSON" > storage_state.json
-          echo "✅ storage_state.json written"
+          echo "✅ storage_state.json written ($(wc -c < storage_state.json) bytes)"
+          
+          # Validate JSON
+          if python -m json.tool storage_state.json > /dev/null 2>&1; then
+            echo "✅ storage_state.json is valid JSON"
+          else
+            echo "❌ storage_state.json is invalid JSON"
+            exit 1
+          fi
+          
+          # Check for cookies
+          if python -c "import json; data=json.load(open('storage_state.json')); print('✅ Found', len(data.get('cookies', [])), 'cookies')" 2>/dev/null; then
+            echo "✅ Storage state contains cookies"
+          else
+            echo "⚠️ Storage state may be missing cookies"
+          fi
         else
           echo "❌ IG_STORAGE_STATE_JSON not set"
+          echo "💡 Set this secret in repository Settings > Secrets and Variables > Actions"
           exit 1
         fi
       env:
@@ -52,6 +68,13 @@ jobs:
       run: |
         head -c 200 storage_state.json
         echo -e "\n✅ storage_state.json exists (showing first 200 chars)"
+
+    # 🧪 Run pre-flight tests
+    - name: Run tests
+      run: |
+        echo "🧪 Running automation tests..."
+        python test_automation.py
+        echo "✅ Pre-flight tests completed"
 
     # ▶️ Run the bot with proper environment variables
     - name: Run bot

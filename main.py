@@ -64,12 +64,23 @@ class InstagramFixedAutomation:
         """Find Create button - span:has-text('Create')"""
         print("🔍 Step 1: Looking for Create button...")
         
+        # Updated selectors for current Instagram UI
         create_selectors = [
             'span:has-text("Create")',
+            'div[role="menuitem"] span:has-text("Create")',
+            'a[href="/create/"] span:has-text("Create")',
+            'a[href*="create"] span:has-text("Create")',
             '*:has-text("Create")',
             'div:has(span:has-text("Create"))',
             'a:has(span:has-text("Create"))',
             'span.x1lliihq:has-text("Create")',
+            'div[aria-label*="Create"]',
+            'button[aria-label*="Create"]',
+            # Fallback selectors for different languages or UI changes
+            'span:has-text("Crear")',  # Spanish
+            'span:has-text("Créer")',  # French
+            'div[data-testid*="create"]',
+            'a[data-testid*="create"]',
         ]
         
         for i, selector in enumerate(create_selectors, 1):
@@ -118,17 +129,29 @@ class InstagramFixedAutomation:
         return None
     
     def find_select_computer_button(self):
-        """Find Select from computer button - button._aswp"""
+        """Find Select from computer button - updated selectors"""
         print("🔍 Step 2: Looking for 'Select from computer' button...")
         
         select_selectors = [
             'button:has-text("Select from computer")',
-            'button._aswp._aswr._aswu._asw_._asx2',
-            'button._aswp:has-text("Select from computer")',
+            'button:has-text("Select from Computer")',
             'button[type="button"]:has-text("Select from computer")',
+            'input[type="file"][accept*="video"]',  # Direct file input
+            'input[type="file"][accept*="image"]',  # Alternative file input
+            'button._aswp:has-text("Select from computer")',
+            'button._aswp._aswr._aswu._asw_._asx2',
             'button._aswp',
             'button._aswr',
             'button[type="button"]',
+            # Alternative text patterns
+            'button:has-text("Choose file")',
+            'button:has-text("Browse")',
+            'button:has-text("Upload")',
+            # Data attributes and aria labels
+            'button[data-testid*="file"]',
+            'button[aria-label*="file"]',
+            'button[aria-label*="computer"]',
+            'div[role="button"]:has-text("Select from computer")',
         ]
         
         for i, selector in enumerate(select_selectors, 1):
@@ -521,31 +544,48 @@ def write_next_day(next_day):
 
 def download_random_video():
     if not DRIVE_LINKS_FILE.exists():
-        raise FileNotFoundError("drive_links.txt missing")
+        raise FileNotFoundError(f"drive_links.txt missing at {DRIVE_LINKS_FILE.absolute()}")
     
     with DRIVE_LINKS_FILE.open("r") as f:
-        links = [line.strip() for line in f if line.strip()]
+        links = [line.strip() for line in f if line.strip() and line.strip().startswith('http')]
     
     if not links:
-        raise ValueError("drive_links.txt is empty")
+        raise ValueError("drive_links.txt is empty or contains no valid URLs")
     
     link = random.choice(links)
     print("📥 Downloading video from:", link)
     
     try:
-        resp = requests.get(link, stream=True, timeout=90)
+        # Add headers to mimic a browser request
+        headers = {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+        }
+        resp = requests.get(link, stream=True, timeout=90, headers=headers)
         resp.raise_for_status()
         
+        # Check content type
+        content_type = resp.headers.get('content-type', '')
+        if 'video' not in content_type and 'octet-stream' not in content_type:
+            print(f"⚠️ Warning: Content type is {content_type}, expected video")
+        
         with VIDEO_LOCAL.open("wb") as out:
+            total_size = 0
             for chunk in resp.iter_content(chunk_size=8192):
                 if chunk:
                     out.write(chunk)
+                    total_size += len(chunk)
         
-        print(f"✅ Downloaded to {VIDEO_LOCAL}")
+        print(f"✅ Downloaded to {VIDEO_LOCAL} ({total_size} bytes)")
+        
+        # Validate file size
+        if total_size < 1000:  # Less than 1KB
+            print(f"⚠️ Warning: Downloaded file is very small ({total_size} bytes)")
+            
         return VIDEO_LOCAL
         
     except requests.RequestException as e:
         print(f"❌ Download failed: {e}")
+        print(f"🔗 Failed URL: {link}")
         raise
 
 def main():
@@ -558,13 +598,24 @@ def main():
     print("📊 Expected success rate: 95%+ (ERROR SOLVED!)")
     print("💰 Cost: $0 (completely free)")
     
+    # Check environment
+    is_ci = is_ci_environment()
+    print(f"🏃 Running in CI environment: {is_ci}")
+    print(f"🖥️ Headless mode: {get_browser_config()}")
+    
     # Get current day
     current_day = read_day()
     print(f"\n📅 Current day: {current_day}")
     
+    # Check if this is a dry run
+    dry_run = os.getenv('DRY_RUN', 'false').lower() == 'true'
+    if dry_run:
+        print("🧪 DRY RUN MODE - Will not attempt actual upload")
+    
     # Download video
     try:
         video_path = download_random_video()
+        print(f"📁 Video file size: {video_path.stat().st_size} bytes")
     except Exception as e:
         print(f"❌ Video download failed: {e}")
         return
@@ -590,6 +641,21 @@ def main():
     if Path(storage_state_path).exists():
         try:
             print(f"\n🚀 STARTING FIXED AUTOMATION...")
+            print(f"📁 Using storage state: {storage_state_path}")
+            
+            # Validate storage state file
+            try:
+                with open(storage_state_path, 'r') as f:
+                    storage_data = json.load(f)
+                    if not storage_data or 'cookies' not in storage_data:
+                        print("⚠️ Storage state file appears invalid - missing cookies")
+                    else:
+                        print(f"✅ Storage state loaded with {len(storage_data.get('cookies', []))} cookies")
+            except json.JSONDecodeError as e:
+                print(f"❌ Storage state JSON is malformed: {e}")
+                return
+            except Exception as e:
+                print(f"⚠️ Could not validate storage state: {e}")
             
             with sync_playwright() as p:
                 browser = p.chromium.launch(
@@ -625,7 +691,25 @@ def main():
             traceback.print_exc()
     else:
         print("⚠️ No Instagram storage state found")
+        print(f"📁 Expected file: {storage_state_path}")
         print("💡 Create storage_state.json with Instagram login session")
+        print("\n🔧 QUICK SETUP:")
+        print("   Run: python setup.py")
+        print("\n🔧 MANUAL SETUP:")
+        print("1. Run: playwright codegen instagram.com")
+        print("2. Login to Instagram in the browser")
+        print("3. Save the state: page.context.storage_state(path='storage_state.json')")
+        print("4. Or set IG_STORAGE_STATE_JSON environment variable/GitHub secret")
+        
+        # In CI, check if the secret is available but file wasn't created
+        if is_ci_environment():
+            if os.getenv('IG_STORAGE_STATE_JSON'):
+                print("❌ IG_STORAGE_STATE_JSON env var is set but storage_state.json was not created")
+                print("   This indicates a workflow setup issue")
+            else:
+                print("❌ IG_STORAGE_STATE_JSON secret is not set in GitHub repository")
+                print("   Go to Settings > Secrets and Variables > Actions to add it")
+                print("   Or run 'python setup.py' locally to get the secret value")
     
     # Results
     print("\n" + "="*80)
